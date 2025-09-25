@@ -9,14 +9,17 @@
 # For inquiries contact  george.drettakis@inria.fr
 #
 
+import json
 import os
 import random
-import json
-from utils.system_utils import searchForMaxIteration
+
+import torch
+
+from arguments import ModelParams
 from scene.dataset_readers import sceneLoadTypeCallbacks
 from scene.gaussian_model import GaussianModel
-from arguments import ModelParams
 from utils.camera_utils import cameraList_from_camInfos, camera_to_JSON
+from utils.system_utils import searchForMaxIteration
 
 class Scene:
 
@@ -94,16 +97,28 @@ class Scene:
             self.test_cameras[resolution_scale] = cameraList_from_camInfos(scene_info.test_cameras, resolution_scale, args)
 
         if self.loaded_iter:
-            self.gaussians.load_ply(os.path.join(self.model_path,
-                                                           "point_cloud",
-                                                           "iteration_" + str(self.loaded_iter),
-                                                           "point_cloud.ply"))
+            point_cloud_path = os.path.join(
+                self.model_path,
+                "point_cloud",
+                "iteration_" + str(self.loaded_iter),
+            )
+            self.gaussians.load_ply(os.path.join(point_cloud_path, "point_cloud.ply"))
+            shape_path = os.path.join(point_cloud_path, "shape_transform.pth")
+            if os.path.exists(shape_path):
+                self.gaussians.load_shape_transform_from_file(
+                    shape_path,
+                    device="cuda",
+                    for_training=True,
+                    lr=self.gaussians.shape_transform_lr,
+                )
         else:
             self.gaussians.create_from_pcd(scene_info.point_cloud, self.cameras_extent)
 
     def save(self, iteration):
         point_cloud_path = os.path.join(self.model_path, "point_cloud/iteration_{}".format(iteration))
         self.gaussians.save_ply(os.path.join(point_cloud_path, "point_cloud.ply"))
+        if self.gaussians.shape_transform_network is not None:
+            self.gaussians.save_shape_transform(os.path.join(point_cloud_path, "shape_transform.pth"))
 
     def getTrainCameras(self, scale=1.0):
         return self.train_cameras[scale]

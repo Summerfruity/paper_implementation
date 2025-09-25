@@ -1,0 +1,47 @@
+# 数据集目录
+data/
+data.zip
+
+# 输出目录
+output/
+
+# 模型检查点
+*.pth
+*.ckpt
+*.pt
+
+# 临时文件
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+*.so
+
+# IDE文件
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# 系统文件
+.DS_Store
+Thumbs.db
+
+# 日志文件
+*.log
+logs/
+
+# 环境文件
+.env
+.venv/
+venv/
+# 编译文件
+build/
+dist/
+*.egg-info/
+
+# 其他大文件
+*.zip
+*.tar.gz
+*.rar

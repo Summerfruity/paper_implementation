@@ -86,6 +86,19 @@ class OptimizationParams(ParamGroup):
         self.densify_from_iter = 500
         self.densify_until_iter = 15_000
         self.densify_grad_threshold = 0.0002
+        self.disable_shape_transform = False
+        self.shape_transform_lr = 0.001
+        self.shape_transform_hidden_dim = 128
+        self.shape_transform_layers = 3
+        self.shape_transform_num_freqs = 4
+        self.shape_transform_lambda_scale = 0.5
+        self.shape_transform_lambda_rot = 0.5
+        self.shape_transform_max_rot_deg = 30.0
+        self.shape_transform_max_scale_log = 0.3
+        self.shape_transform_include_raw = True
+        self.shape_transform_use_view_encoding = True
+        self.event_loss_weight = 0.005
+        self.event_threshold = 0.3
         super().__init__(parser, "Optimization Parameters")
 
 def get_combined_args(parser : ArgumentParser):

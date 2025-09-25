@@ -62,7 +62,7 @@ def evaluate(model_paths):
                 per_view_dict_polytopeonly[scene_dir][method] = {}
 
                 method_dir = test_dir / method
-                ideal_images_dir = "G:\ssd1\GaussianSplatting_forblur\ideal_data_for_metrics\\chair_novel"
+                ideal_images_dir = "output/lego_run/test/ours_7000/gt_novel"
                 renders_dir = method_dir / "renders_novel"
                 renders, gts, image_names = readImages(renders_dir, ideal_images_dir)
                 ssims = []

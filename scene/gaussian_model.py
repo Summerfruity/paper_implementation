@@ -9,17 +9,26 @@
 # For inquiries contact  george.drettakis@inria.fr
 #
 
-import torch
-import numpy as np
-from utils.general_utils import inverse_sigmoid, get_expon_lr_func, build_rotation
-from torch import nn
 import os
-from utils.system_utils import mkdir_p
+from typing import Any, Dict, Optional
+
+import numpy as np
+import torch
+from torch import nn
+
+from gaussian_renderer.shape_transform import ShapeTransformNetwork
 from plyfile import PlyData, PlyElement
-from utils.sh_utils import RGB2SH
 from simple_knn._C import distCUDA2
+from utils.general_utils import (
+    build_scaling_rotation,
+    build_rotation,
+    get_expon_lr_func,
+    inverse_sigmoid,
+    strip_symmetric,
+)
 from utils.graphics_utils import BasicPointCloud
-from utils.general_utils import strip_symmetric, build_scaling_rotation
+from utils.sh_utils import RGB2SH
+from utils.system_utils import mkdir_p
 
 class GaussianModel:
 
@@ -56,9 +65,21 @@ class GaussianModel:
         self.optimizer = None
         self.percent_dense = 0
         self.spatial_lr_scale = 0
+        self.shape_transform_network: Optional[ShapeTransformNetwork] = None
+        self.shape_optimizer: Optional[torch.optim.Optimizer] = None
+        self.shape_transform_cfg: Optional[Dict[str, Any]] = None
+        self.shape_transform_lr: float = 0.0
+        self.use_shape_transform = False
         self.setup_functions()
 
     def capture(self):
+        shape_state = None
+        shape_opt_state = None
+        if self.shape_transform_network is not None:
+            shape_state = self.shape_transform_network.state_dict()
+        if self.shape_optimizer is not None:
+            shape_opt_state = self.shape_optimizer.state_dict()
+
         return (
             self.active_sh_degree,
             self._xyz,
@@ -72,25 +93,79 @@ class GaussianModel:
             self.denom,
             self.optimizer.state_dict(),
             self.spatial_lr_scale,
+            self.use_shape_transform,
+            self.shape_transform_cfg,
+            shape_state,
+            shape_opt_state,
+            self.shape_transform_lr,
         )
     
     def restore(self, model_args, training_args):
-        (self.active_sh_degree, 
-        self._xyz, 
-        self._features_dc, 
-        self._features_rest,
-        self._scaling, 
-        self._rotation, 
-        self._opacity,
-        self.max_radii2D, 
-        xyz_gradient_accum, 
-        denom,
-        opt_dict, 
-        self.spatial_lr_scale) = model_args
+        (
+            self.active_sh_degree,
+            self._xyz,
+            self._features_dc,
+            self._features_rest,
+            self._scaling,
+            self._rotation,
+            self._opacity,
+            self.max_radii2D,
+            xyz_gradient_accum,
+            denom,
+            opt_dict,
+            self.spatial_lr_scale,
+            use_shape,
+            shape_cfg,
+            shape_state,
+            shape_opt_state,
+            shape_lr,
+        ) = model_args
+
+        self.shape_transform_cfg = shape_cfg
+        self.use_shape_transform = use_shape
+        self.shape_transform_lr = shape_lr if shape_lr is not None else 0.0
+
         self.training_setup(training_args)
         self.xyz_gradient_accum = xyz_gradient_accum
         self.denom = denom
         self.optimizer.load_state_dict(opt_dict)
+
+        if self.use_shape_transform and self.shape_transform_cfg is None:
+            self.shape_transform_cfg = {
+                "num_freqs": training_args.shape_transform_num_freqs,
+                "hidden_dim": training_args.shape_transform_hidden_dim,
+                "num_layers": training_args.shape_transform_layers,
+                "lambda_scale": training_args.shape_transform_lambda_scale,
+                "lambda_rot": training_args.shape_transform_lambda_rot,
+                "max_rot_deg": training_args.shape_transform_max_rot_deg,
+                "max_scale_log": training_args.shape_transform_max_scale_log,
+                "include_raw_inputs": training_args.shape_transform_include_raw,
+                "use_viewdir_encoding": training_args.shape_transform_use_view_encoding,
+            }
+
+        if self.use_shape_transform:
+            if shape_state is not None and self.shape_transform_cfg is not None:
+                self.shape_transform_network = ShapeTransformNetwork(**self.shape_transform_cfg).cuda()
+                self.shape_transform_network.load_state_dict(shape_state)
+                if self.shape_transform_lr == 0.0:
+                    self.shape_transform_lr = training_args.shape_transform_lr
+                if shape_opt_state is not None:
+                    self.shape_optimizer = torch.optim.Adam(
+                        self.shape_transform_network.parameters(),
+                        lr=self.shape_transform_lr,
+                    )
+                    self.shape_optimizer.load_state_dict(shape_opt_state)
+                else:
+                    self.shape_optimizer = torch.optim.Adam(
+                        self.shape_transform_network.parameters(),
+                        lr=self.shape_transform_lr,
+                    )
+            else:
+                self.shape_transform_network = None
+                self.shape_optimizer = None
+        else:
+            self.shape_transform_network = None
+            self.shape_optimizer = None
 
     @property
     def get_scaling(self):
@@ -166,13 +241,47 @@ class GaussianModel:
                                                     lr_delay_mult=training_args.position_lr_delay_mult,
                                                     max_steps=training_args.position_lr_max_steps)
 
+        disable_shape = getattr(training_args, "disable_shape_transform", False)
+        if disable_shape:
+            self.use_shape_transform = False
+            self.shape_transform_network = None
+            self.shape_optimizer = None
+            self.shape_transform_cfg = None
+            self.shape_transform_lr = 0.0
+        else:
+            self.use_shape_transform = True
+            if self.shape_transform_cfg is None:
+                self.shape_transform_cfg = {
+                    "num_freqs": training_args.shape_transform_num_freqs,
+                    "hidden_dim": training_args.shape_transform_hidden_dim,
+                    "num_layers": training_args.shape_transform_layers,
+                    "lambda_scale": training_args.shape_transform_lambda_scale,
+                    "lambda_rot": training_args.shape_transform_lambda_rot,
+                    "max_rot_deg": training_args.shape_transform_max_rot_deg,
+                    "max_scale_log": training_args.shape_transform_max_scale_log,
+                    "include_raw_inputs": training_args.shape_transform_include_raw,
+                    "use_viewdir_encoding": training_args.shape_transform_use_view_encoding,
+                }
+            self.shape_transform_lr = training_args.shape_transform_lr
+            self.shape_transform_network = ShapeTransformNetwork(**self.shape_transform_cfg).cuda()
+            self.shape_transform_network.train()
+            self.shape_optimizer = torch.optim.Adam(
+                self.shape_transform_network.parameters(),
+                lr=self.shape_transform_lr,
+            )
+
     def update_learning_rate(self, iteration):
         ''' Learning rate scheduling per step '''
+        updated_lr = None
         for param_group in self.optimizer.param_groups:
             if param_group["name"] == "xyz":
                 lr = self.xyz_scheduler_args(iteration)
                 param_group['lr'] = lr
-                return lr
+                updated_lr = lr
+        if self.shape_optimizer is not None:
+            for group in self.shape_optimizer.param_groups:
+                group["lr"] = self.shape_transform_lr
+        return updated_lr
 
     def construct_list_of_attributes(self):
         l = ['x', 'y', 'z', 'nx', 'ny', 'nz']
@@ -206,6 +315,62 @@ class GaussianModel:
         elements[:] = list(map(tuple, attributes))
         el = PlyElement.describe(elements, 'vertex')
         PlyData([el]).write(path)
+
+    def save_shape_transform(self, path: str) -> None:
+        if self.shape_transform_network is None:
+            return
+        payload: Dict[str, Any] = {
+            "state_dict": self.shape_transform_network.state_dict(),
+            "config": self.shape_transform_cfg,
+            "lr": self.shape_transform_lr,
+        }
+        torch.save(payload, path)
+
+    def load_shape_transform_from_file(
+        self,
+        path: str,
+        device: str = "cuda",
+        for_training: bool = False,
+        lr: Optional[float] = None,
+    ) -> None:
+        if not os.path.exists(path):
+            return
+        payload = torch.load(path, map_location=device)
+        cfg = None
+        state_dict = None
+        if isinstance(payload, dict):
+            cfg = payload.get("config")
+            state_dict = payload.get("state_dict")
+            saved_lr = payload.get("lr")
+        else:
+            state_dict = payload
+            saved_lr = None
+
+        if cfg is not None:
+            self.shape_transform_cfg = cfg
+
+        if self.shape_transform_cfg is None or state_dict is None:
+            return
+
+        if lr is not None:
+            self.shape_transform_lr = lr
+        elif saved_lr is not None:
+            self.shape_transform_lr = saved_lr
+        elif self.shape_transform_lr == 0.0:
+            self.shape_transform_lr = 1e-3
+
+        self.use_shape_transform = True
+        self.shape_transform_network = ShapeTransformNetwork(**self.shape_transform_cfg).to(device)
+        self.shape_transform_network.load_state_dict(state_dict)
+        if for_training:
+            self.shape_transform_network.train()
+            self.shape_optimizer = torch.optim.Adam(
+                self.shape_transform_network.parameters(),
+                lr=self.shape_transform_lr,
+            )
+        else:
+            self.shape_transform_network.eval()
+            self.shape_optimizer = None
 
     def reset_opacity(self):
         opacities_new = inverse_sigmoid(torch.min(self.get_opacity, torch.ones_like(self.get_opacity)*0.01))

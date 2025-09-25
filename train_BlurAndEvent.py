@@ -16,7 +16,7 @@ from torchvision.utils import save_image
 from random import randint
 from utils.loss_utils import l1_loss, ssim
 from gaussian_renderer import render, Nrender, network_gui
-from event_loss import *
+from event_loss import compute_event_loss, rgb_to_log_intensity
 import sys
 from scene import Scene, GaussianModel
 from utils.general_utils import safe_state
@@ -40,10 +40,6 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
         event_map = torch.load(os.path.join(args.source_path, "events.pt"))
         print("event size: " + str(event_map.size()))
         event_map = event_map.to(device="cuda")
-        combination = []
-        for m in range(4):
-            for n in range(m + 1, 5):
-                combination.append([m, n])
     
     # convert rgb2gray
     rgb2grey = torch.tensor([0.299,0.587,0.114]).view(3,1,1)
@@ -119,12 +115,15 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
             img_i = int(img_i/5)
         if use_event:
             event_data = event_map[img_i].clone()
-            # if iteration < 7000:
-            event_loss = event_loss_call(image_list, event_data, combination, rgb2grey, viewpoint_cam.image_height, viewpoint_cam.image_width, iteration, img_i) * 0.02 
-            # else:
-            #     event_loss = event_loss_call(image_list, event_data, combination, rgb2grey, viewpoint_cam.image_height, viewpoint_cam.image_width, iteration, img_i) * 0.01
+            rendered_stack = torch.stack(image_list, dim=0)
+            log_lumi = rgb_to_log_intensity(rendered_stack, rgb2grey)
+            event_loss = compute_event_loss(
+                log_lumi,
+                event_data,
+                threshold=opt.event_threshold,
+            ) * opt.event_loss_weight
         else:
-            event_loss = torch.tensor(0, dtype=torch.float64) 
+            event_loss = torch.tensor(0.0, device="cuda")
 
 
         # Loss
