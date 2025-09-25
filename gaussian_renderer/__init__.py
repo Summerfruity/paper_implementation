@@ -10,16 +10,18 @@
 #
 
 import math
-from typing import Optional
+from typing import Optional, TYPE_CHECKING
 
 import torch
 
 from diff_gaussian_rasterization import GaussianRasterizationSettings, GaussianRasterizer
-from scene.gaussian_model import GaussianModel
 from gaussian_renderer.shape_transform import ShapeTransformNetwork, quaternion_multiply, quaternion_normalize
 from utils.sh_utils import eval_sh
 
-def _maybe_apply_shape_transform(pc: GaussianModel, shape_net: Optional[ShapeTransformNetwork], view_dirs: torch.Tensor):
+if TYPE_CHECKING:
+    from scene.gaussian_model import GaussianModel
+
+def _maybe_apply_shape_transform(pc: 'GaussianModel', shape_net: Optional[ShapeTransformNetwork], view_dirs: torch.Tensor):
     if shape_net is None or not pc.use_shape_transform:
         return pc.get_scaling, pc.get_rotation
 
@@ -44,7 +46,7 @@ def _maybe_apply_shape_transform(pc: GaussianModel, shape_net: Optional[ShapeTra
     return adjusted_scales, adjusted_rotations
 
 
-def render(viewpoint_camera, pc : GaussianModel, pipe, bg_color : torch.Tensor, scaling_modifier = 1.0, override_color = None):
+def render(viewpoint_camera, pc : 'GaussianModel', pipe, bg_color : torch.Tensor, scaling_modifier = 1.0, override_color = None):
     """
     Render the scene. 
     
@@ -79,7 +81,6 @@ def render(viewpoint_camera, pc : GaussianModel, pipe, bg_color : torch.Tensor, 
         campos=viewpoint_camera.camera_center,
         prefiltered=False,
         debug=pipe.debug,
-        antialiasing=False
     )
 
     rasterizer = GaussianRasterizer(raster_settings=raster_settings)
@@ -153,7 +154,7 @@ def render(viewpoint_camera, pc : GaussianModel, pipe, bg_color : torch.Tensor, 
             "visibility_filter" : radii > 0,
             "radii": radii}
 
-def Nrender(viewpoint_camera, pc : GaussianModel, pipe, bg_color : torch.Tensor, imname, scaling_modifier = 1.0, override_color = None):
+def Nrender(viewpoint_camera, pc : 'GaussianModel', pipe, bg_color : torch.Tensor, imname, scaling_modifier = 1.0, override_color = None):
     """
     Render the scene. 
     
@@ -236,7 +237,6 @@ def Nrender(viewpoint_camera, pc : GaussianModel, pipe, bg_color : torch.Tensor,
             campos=viewpoint_camera.camera_center[i],
             prefiltered=False,
             debug=pipe.debug,
-            antialiasing=False
         )
         rasterizer = GaussianRasterizer(raster_settings=raster_settings)
         # Rasterize visible Gaussians to image, obtain their radii (on screen). 

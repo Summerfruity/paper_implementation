@@ -21,7 +21,7 @@ import json
 from pathlib import Path
 from plyfile import PlyData, PlyElement
 from utils.sh_utils import SH2RGB
-from scene.gaussian_model import BasicPointCloud
+from utils.graphics_utils import BasicPointCloud
 
 class CameraInfo(NamedTuple):
     uid: int
@@ -489,7 +489,26 @@ def read1CamerasFromTransforms_novel(path, transformsfile, white_background, ext
 
         frames = contents["frames"]
         for idx, frame in enumerate(frames[1::2]):
-            cam_name = os.path.join(path, frame["file_path"] + extension)
+            rel_path = frame["file_path"]
+            candidates = []
+            if rel_path.endswith(extension):
+                candidates.append(os.path.join(path, rel_path))
+            else:
+                candidates.append(os.path.join(path, rel_path + extension))
+                candidates.append(os.path.join(path, rel_path))
+            if rel_path.startswith("train/"):
+                alt = rel_path.replace("train/", "test/", 1)
+                if alt.endswith(extension):
+                    candidates.append(os.path.join(path, alt))
+                else:
+                    candidates.append(os.path.join(path, alt + extension))
+            image_path = None
+            for cand in candidates:
+                if os.path.exists(cand):
+                    image_path = cand
+                    break
+            if image_path is None:
+                raise FileNotFoundError(f"Could not locate image for {rel_path} with extension {extension}")
 
             # NeRF 'transform_matrix' is a camera-to-world transform
             transform_matrixes = np.array(frame["transform_matrix"])
@@ -502,8 +521,7 @@ def read1CamerasFromTransforms_novel(path, transformsfile, white_background, ext
             R = np.transpose(w2c[:3,:3])  # R is stored transposed due to 'glm' in CUDA code
             T = w2c[:3, 3]
 
-            image_path = os.path.join(path, "images/r_0.png")
-            image_name = Path(cam_name).stem
+            image_name = Path(image_path).stem
             image = Image.open(image_path)
             im_data = np.array(image.convert("RGBA"))
 
