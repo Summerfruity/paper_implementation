@@ -35,6 +35,8 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
     first_iter = 0
     # load event
     use_event = args.use_event
+    event_map = None
+    event_index = None
     if use_event:
         print("---------------event_data_loading----------------")
         event_map = torch.load(os.path.join(args.source_path, "events.pt"))
@@ -54,6 +56,28 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
     tb_writer = prepare_output_and_logger(dataset)
     gaussians = GaussianModel(dataset.sh_degree)
     scene = Scene(dataset, gaussians, "blur_loss")
+
+    if use_event:
+        def _numeric_id(name: str) -> int:
+            digits = ''.join(ch for ch in name if ch.isdigit())
+            if digits == "":
+                raise ValueError(f"Cannot extract numeric id from {name}")
+            return int(digits)
+
+        frame_ids = [cam.image_name for cam in scene.getTrainCameras()]
+        unique_ids = sorted(set(frame_ids), key=_numeric_id)
+        if len(unique_ids) == 0:
+            raise RuntimeError("No training frames found for event alignment")
+
+        if len(unique_ids) == event_map.shape[0]:
+            event_index = {name: idx for idx, name in enumerate(unique_ids)}
+        elif len(unique_ids) % event_map.shape[0] == 0:
+            stride = len(unique_ids) // event_map.shape[0]
+            event_index = {name: idx // stride for idx, name in enumerate(unique_ids)}
+        else:
+            raise RuntimeError(
+                f"Mismatch between frame count ({len(unique_ids)}) and event bins ({event_map.shape[0]})"
+            )
     gaussians.training_setup(opt)
     if checkpoint:
         (model_params, first_iter) = torch.load(checkpoint)
@@ -106,15 +130,14 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
         image_list, viewspace_point_tensor, visibility_filter, radii = render_pkg["render"], render_pkg["viewspace_points"], render_pkg["visibility_filter"], render_pkg["radii"]
 
         if (type == "synthetic"):
-            img_i = viewpoint_cam.image_name #'r_0', 'r_144'
-            img_i = int(img_i.split('_')[1])
-            img_i = int(img_i/2) #0, 72
+            frame_key = viewpoint_cam.image_name
         else:
-            img_i = viewpoint_cam.image_name
-            img_i = int(img_i)
-            img_i = int(img_i/5)
+            frame_key = viewpoint_cam.image_name
         if use_event:
-            event_data = event_map[img_i].clone()
+            if frame_key not in event_index:
+                raise KeyError(f"No event data mapping for frame {frame_key}")
+            event_idx = event_index[frame_key]
+            event_data = event_map[event_idx].clone()
             rendered_stack = torch.stack(image_list, dim=0)
             log_lumi = rgb_to_log_intensity(rendered_stack, rgb2grey)
             event_loss = compute_event_loss(

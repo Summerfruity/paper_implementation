@@ -257,8 +257,13 @@ def Nrender(viewpoint_camera, pc : 'GaussianModel', pipe, bg_color : torch.Tenso
             radii = torch.zeros_like(means3D[:, 0])
         rendered_images_list.append(rendered_image)
         radii_list.append(radii.float())
-    radii = torch.mean(torch.stack(radii_list), dim=0).int()
-    visility_filter = radii >0
+
+    if radii_list:
+        radii = torch.mean(torch.stack(radii_list), dim=0)
+        visility_filter = radii > 0.0
+    else:
+        radii = torch.zeros_like(means3D[:, 0])
+        visility_filter = torch.zeros_like(radii, dtype=torch.bool)
 
 
     # Those Gaussians that were frustum culled or had a radius of 0 were not visible.
